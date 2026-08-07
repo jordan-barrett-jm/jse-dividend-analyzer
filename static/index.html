@@ -84,7 +84,8 @@
     </div>
 
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
-      <div class="overflow-x-auto max-h-[65vh] overflow-y-auto">
+      <!-- Desktop/tablet table -->
+      <div class="hidden sm:block overflow-x-auto max-h-[65vh] overflow-y-auto">
         <table class="w-full text-sm">
           <thead>
             <tr class="text-left text-xs text-gray-500 uppercase tracking-wide border-b border-gray-200">
@@ -102,6 +103,8 @@
           <tbody id="consistency-body" class="divide-y divide-gray-100"></tbody>
         </table>
       </div>
+      <!-- Mobile card list -->
+      <div id="consistency-cards" class="sm:hidden divide-y divide-gray-100 max-h-[70vh] overflow-y-auto"></div>
     </div>
     <p id="consistency-count" class="text-xs text-gray-400 mt-2"></p>
   </div>
@@ -135,7 +138,8 @@
     </div>
 
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
-      <div class="overflow-x-auto max-h-[65vh] overflow-y-auto">
+      <!-- Desktop/tablet table -->
+      <div class="hidden sm:block overflow-x-auto max-h-[65vh] overflow-y-auto">
         <table class="w-full text-sm">
           <thead>
             <tr class="text-left text-xs text-gray-500 uppercase tracking-wide border-b border-gray-200">
@@ -153,6 +157,8 @@
           <tbody id="yield-body" class="divide-y divide-gray-100"></tbody>
         </table>
       </div>
+      <!-- Mobile card list -->
+      <div id="yield-cards" class="sm:hidden divide-y divide-gray-100 max-h-[70vh] overflow-y-auto"></div>
     </div>
     <p id="yield-count" class="text-xs text-gray-400 mt-2"></p>
   </div>
@@ -317,15 +323,22 @@ function renderConsistency() {
   }
 
   const body = document.getElementById('consistency-body');
-  body.innerHTML = data.map((r, i) => {
+  const cards = document.getElementById('consistency-cards');
+  const rowsHtml = [];
+  const cardsHtml = [];
+
+  data.forEach((r, i) => {
     const pct = Math.round(r.consistency_score * 100);
     const color = pct === 100 ? '#16a34a' : pct >= 60 ? '#2563eb' : pct >= 40 ? '#d97706' : '#dc2626';
-    return `<tr class="table-row" onclick="openModal('${r.symbol}')">
+    const marketBadge = `<span class="text-xs px-2 py-0.5 rounded-full shrink-0 ${r.market === 'Main Market' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">${r.market || '—'}</span>`;
+    const marketBadgeShort = `<span class="text-xs px-2 py-0.5 rounded-full shrink-0 ${r.market === 'Main Market' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">${r.market === 'Main Market' ? 'Main' : r.market === 'Junior Market' ? 'Junior' : '—'}</span>`;
+
+    rowsHtml.push(`<tr class="table-row" onclick="openModal('${r.symbol}')">
       <td class="px-4 py-3 text-gray-400 font-mono">${i + 1}</td>
       <td class="px-4 py-3 font-semibold text-blue-700">${r.symbol}</td>
       <td class="px-4 py-3 text-gray-700 max-w-xs truncate">${r.company_name}</td>
       <td class="px-4 py-3 text-gray-500">${r.sector || '—'}</td>
-      <td class="px-4 py-3"><span class="text-xs px-2 py-0.5 rounded-full ${r.market === 'Main Market' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">${r.market || '—'}</span></td>
+      <td class="px-4 py-3">${marketBadge}</td>
       <td class="px-4 py-3 font-mono text-center">${r.years_paying}/5</td>
       <td class="px-4 py-3 font-mono text-center">${r.avg_payments_per_year}</td>
       <td class="px-4 py-3 font-mono text-right">${r.trailing_12m_dividends > 0 ? '$' + r.trailing_12m_dividends.toFixed(4) : '—'}</td>
@@ -335,8 +348,31 @@ function renderConsistency() {
           <span class="text-xs font-mono w-8 text-right" style="color:${color}">${pct}%</span>
         </div>
       </td>
-    </tr>`;
-  }).join('');
+    </tr>`);
+
+    cardsHtml.push(`<div class="p-3 active:bg-blue-50" onclick="openModal('${r.symbol}')">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-baseline gap-2 min-w-0">
+          <span class="text-xs text-gray-400 font-mono shrink-0">${i + 1}</span>
+          <span class="font-semibold text-blue-700 shrink-0">${r.symbol}</span>
+          <span class="text-sm text-gray-500 truncate">${r.company_name}</span>
+        </div>
+        ${marketBadgeShort}
+      </div>
+      <div class="mt-2 flex items-center gap-2">
+        <div class="score-bar flex-1"><div class="score-fill" style="width:${pct}%;background:${color}"></div></div>
+        <span class="text-xs font-mono w-10 text-right font-semibold" style="color:${color}">${pct}%</span>
+      </div>
+      <div class="mt-1.5 flex items-center gap-3 text-xs text-gray-500">
+        <span>${r.years_paying}/5 yrs</span>
+        <span>${r.avg_payments_per_year}/yr</span>
+        <span class="ml-auto font-mono">${r.trailing_12m_dividends > 0 ? '$' + r.trailing_12m_dividends.toFixed(2) : '—'}</span>
+      </div>
+    </div>`);
+  });
+
+  body.innerHTML = rowsHtml.join('');
+  cards.innerHTML = cardsHtml.join('');
 
   document.getElementById('consistency-count').textContent = `Showing ${data.length} of ${consistencyData.length} stocks`;
 }
@@ -363,25 +399,54 @@ async function loadYield() {
 
 function renderYield(rows, asOf) {
   const body = document.getElementById('yield-body');
+  const cards = document.getElementById('yield-cards');
   if (!rows.length) {
     body.innerHTML = '<tr><td colspan="9" class="px-4 py-8 text-center text-gray-400">No data found for this date</td></tr>';
+    cards.innerHTML = '<div class="px-4 py-8 text-center text-gray-400 text-sm">No data found for this date</div>';
     document.getElementById('yield-count').textContent = '';
     return;
   }
-  body.innerHTML = rows.map((r, i) => {
+
+  const rowsHtml = [];
+  const cardsHtml = [];
+
+  rows.forEach((r, i) => {
     const yColor = r.dividend_yield_pct > 10 ? '#16a34a' : r.dividend_yield_pct > 5 ? '#2563eb' : '#374151';
-    return `<tr class="table-row" onclick="openModal('${r.symbol}')">
+    const marketBadge = `<span class="text-xs px-2 py-0.5 rounded-full ${r.market === 'Main Market' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">${r.market || '—'}</span>`;
+    const marketBadgeShort = `<span class="text-xs px-2 py-0.5 rounded-full shrink-0 ${r.market === 'Main Market' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">${r.market === 'Main Market' ? 'Main' : r.market === 'Junior Market' ? 'Junior' : '—'}</span>`;
+
+    rowsHtml.push(`<tr class="table-row" onclick="openModal('${r.symbol}')">
       <td class="px-4 py-3 text-gray-400 font-mono">${i + 1}</td>
       <td class="px-4 py-3 font-semibold text-blue-700">${r.symbol}</td>
       <td class="px-4 py-3 text-gray-700 max-w-xs truncate">${r.company_name}</td>
       <td class="px-4 py-3 text-gray-500">${r.sector || '—'}</td>
-      <td class="px-4 py-3"><span class="text-xs px-2 py-0.5 rounded-full ${r.market === 'Main Market' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">${r.market || '—'}</span></td>
+      <td class="px-4 py-3">${marketBadge}</td>
       <td class="px-4 py-3 font-mono text-right">$${r.price_at_date.toFixed(2)}</td>
       <td class="px-4 py-3 font-mono text-right">$${r.trailing_dividends.toFixed(4)}</td>
       <td class="px-4 py-3 font-mono text-center">${r.payment_count}</td>
       <td class="px-4 py-3 font-mono text-right font-semibold" style="color:${yColor}">${r.dividend_yield_pct.toFixed(2)}%</td>
-    </tr>`;
-  }).join('');
+    </tr>`);
+
+    cardsHtml.push(`<div class="p-3 active:bg-blue-50" onclick="openModal('${r.symbol}')">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-baseline gap-2 min-w-0">
+          <span class="text-xs text-gray-400 font-mono shrink-0">${i + 1}</span>
+          <span class="font-semibold text-blue-700 shrink-0">${r.symbol}</span>
+          <span class="text-sm text-gray-500 truncate">${r.company_name}</span>
+        </div>
+        <span class="font-mono font-semibold shrink-0" style="color:${yColor}">${r.dividend_yield_pct.toFixed(2)}%</span>
+      </div>
+      <div class="mt-1.5 flex items-center gap-3 text-xs text-gray-500">
+        <span>$${r.price_at_date.toFixed(2)}</span>
+        <span>div $${r.trailing_dividends.toFixed(2)}</span>
+        <span>${r.payment_count} pmts</span>
+        <span class="ml-auto">${marketBadgeShort}</span>
+      </div>
+    </div>`);
+  });
+
+  body.innerHTML = rowsHtml.join('');
+  cards.innerHTML = cardsHtml.join('');
   document.getElementById('yield-count').textContent = `${rows.length} stocks with data as of ${asOf}`;
 }
 
