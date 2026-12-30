@@ -66,6 +66,8 @@
 
 <main class="max-w-7xl mx-auto px-6 py-6">
 
+  <div id="stale-banner" role="status" class="hidden mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3"></div>
+
   <!-- ── CONSISTENCY TAB ── -->
   <div id="tab-consistency">
     <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
@@ -276,6 +278,7 @@ async function loadDataInfo() {
     const divDate = d.dividend_last_date || 'N/A';
     document.getElementById('data-info').textContent =
       `${d.dividends_count.toLocaleString()} dividend records · ${d.prices_count.toLocaleString()} price rows · Prices to ${priceDate} · Divs to ${divDate}`;
+    renderStaleBanner(d.refresh || {});
     // Default yield date picker to last available price date
     if (d.price_last_date) {
       document.getElementById('yield-date').value = d.price_last_date;
@@ -283,6 +286,19 @@ async function loadDataInfo() {
   } catch(e) {
     document.getElementById('data-info').textContent = 'Could not load data info';
   }
+}
+
+function renderStaleBanner(refresh) {
+  const banner = document.getElementById('stale-banner');
+  const stale = refresh.ok === false;
+  banner.classList.toggle('hidden', !stale);
+  if (!stale) return;
+  const day = iso => iso ? iso.split('T')[0] : null;
+  const since = day(refresh.last_success);
+  banner.textContent =
+    `This data may be out of date: the last refresh (${day(refresh.last_attempt)}) failed. ` +
+    (since ? `The last complete refresh was ${since}, so recent dividends may be missing and yields may be too low.`
+           : 'Recent dividends may be missing and yields may be too low.');
 }
 
 // ── consistency ──────────────────────────────────────────────────────────────
@@ -666,8 +682,28 @@ async function triggerPipeline(force = false) {
   const btn = document.getElementById('btn-run');
   btn.disabled = true;
   btn.textContent = 'Starting…';
-  await fetch(`/api/run?force=${force}`, { method: 'POST' });
-  startPolling();
+  let r = await requestRun(force);
+  if (r.status === 401) {
+    const token = prompt('Enter the refresh token:');
+    if (token) {
+      localStorage.setItem('runToken', token.trim());
+      r = await requestRun(force);
+      if (r.status === 401) {
+        localStorage.removeItem('runToken');
+        alert('That refresh token is not correct.');
+      }
+    }
+  }
+  if (r.ok) startPolling();
+  else checkPipelineStatus();   // restores the button
+}
+
+function requestRun(force) {
+  const token = localStorage.getItem('runToken');
+  return fetch(`/api/run?force=${force}`, {
+    method: 'POST',
+    headers: token ? { 'X-Run-Token': token } : {},
+  });
 }
 let _pipeline_state_running = false;
 

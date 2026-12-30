@@ -32,9 +32,14 @@ Two independent scrapers run concurrently via `asyncio.gather`:
 
 Key behaviours:
 - `run_pipeline(force=False)` — incremental, skips cached data
-- `run_pipeline(force=True)` — full re-scrape from scratch
+- `run_pipeline(force=True)` — fetches every date again; existing rows are still kept
 - Semaphore of 3 for price fetches + 0.4–0.9s delay per request — JSE blocks aggressive scrapers (403)
-- `data/prices.csv` is the price cache; `data/dividends.csv` is always fully re-scraped
+- Every run re-scrapes all company dividend pages, but results are **merged** into `data/dividends.csv` (`merge_dividends`). Never overwrite either CSV with only the scraped rows: JSE drops older entries, and a blocked run returns little or nothing
+- If JSE refuses a request (bot challenge, 403, 429), `BlockedError` stops the run. Existing data is kept and `result["ok"]` is False. Don't add workarounds for the challenge
+- The outcome of each run is saved in `data/refresh_status.json`; the UI shows a banner when the last run failed
+
+### Triggering a refresh
+`POST /api/run` needs an `X-Run-Token` header matching the `RUN_TOKEN` env var. With `RUN_TOKEN` unset (local development) only direct requests from the same machine are allowed. `?only_if_needed=true` skips the run if one succeeded in the last 24 hours; the Saturday cron job uses it as a retry for Friday.
 
 ### `app.py`
 FastAPI app. Key analysis functions:
@@ -66,14 +71,15 @@ Pipeline status is polled every 3s when running; the Logs panel shows the live t
 
 | File | Description |
 |------|-------------|
-| `data/dividends.csv` | `company_name, symbol, sector, market, record_date, ex_date, payment_date, dividend_amount` |
+| `data/dividends.csv` | `company_name, symbol, sector, market, record_date, ex_date, payment_date, dividend_amount, currency, dividend_amount_jmd` |
 | `data/prices.csv` | `date, symbol, price` — weekly Fridays, ~129 symbols, up to 5 years |
+| `data/refresh_status.json` | `last_attempt, ok, error, last_success` for the most recent run |
 
-Both files are gitignored. On a fresh clone, run the pipeline to generate them.
+All are gitignored. On a fresh clone, run the pipeline to generate them.
 
 ## Known Quirks
 
-- **JSE rate limiting**: The trade quotes endpoint returns 403 if hit too fast. The current semaphore (3) and per-request delay (~0.6s) avoid this for incremental runs. If a force re-scrape hits 403s mid-way, just re-run — cached dates are skipped automatically.
+- **JSE blocking**: JSE may answer with a 403 or an AWS WAF challenge (HTTP 202, `x-amzn-waf-action: challenge`). The run stops and keeps what it had. Wait before trying again rather than re-running repeatedly.
 - **Weekend/holiday dates**: JSE returns empty pages for non-trading days. These are silently skipped; they are not added to the cache so they will be retried on the next run.
 - **NaN in analysis**: Some stocks have irregular dividend data. All API response dicts are cleaned with `_clean()` before returning.
 - **Price window**: `_price_near` looks back 30 days from the target date. Stocks with no price in that window are excluded from yield calculations.

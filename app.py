@@ -6,17 +6,21 @@ Run: venv/bin/uvicorn app:app --reload --port 8000
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import math
+import os
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi import FastAPI, BackgroundTasks, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+from pipeline import load_status, run_pipeline
 
 DATA_DIR = Path(__file__).parent / "data"
 DIVIDENDS_CSV = DATA_DIR / "dividends.csv"
@@ -43,7 +47,6 @@ async def _run_pipeline_bg(force: bool = False):
     _pipeline_state["log"] = []
     _pipeline_state["result"] = None
     try:
-        from pipeline import run_pipeline
         result = await run_pipeline(_log, force=force)
         _pipeline_state["result"] = result
         _pipeline_state["last_run"] = datetime.now().isoformat()
@@ -381,13 +384,48 @@ async def api_data_info():
         "price_last_date": prices_last,
         "dividends_csv_exists": DIVIDENDS_CSV.exists(),
         "prices_csv_exists": PRICES_CSV.exists(),
+        "refresh": load_status(),
     }
 
 
+def _require_run_token(request: Request):
+    """Only holders of RUN_TOKEN may start a refresh.
+
+    Without RUN_TOKEN set (local development), only direct requests from this machine
+    are allowed; anything that came through a proxy is refused.
+    """
+    expected = os.environ.get("RUN_TOKEN", "")
+    if expected:
+        given = request.headers.get("x-run-token", "")
+        allowed = hmac.compare_digest(given.encode(), expected.encode())
+    else:
+        local = request.client is not None and request.client.host in ("127.0.0.1", "::1")
+        allowed = local and "x-forwarded-for" not in request.headers
+    if not allowed:
+        raise HTTPException(status_code=401, detail="Refresh token required")
+
+
+def _refreshed_recently(hours: int = 24) -> bool:
+    status = load_status()
+    if not status.get("ok"):
+        return False
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(status["last_attempt"])
+    return age < timedelta(hours=hours)
+
+
 @app.post("/api/run")
-async def api_run(background_tasks: BackgroundTasks, force: bool = False):
+async def api_run(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    force: bool = False,
+    only_if_needed: bool = False,
+):
+    _require_run_token(request)
     if _pipeline_state["running"]:
         return {"status": "already_running"}
+    if only_if_needed and _refreshed_recently():
+        return {"status": "skipped", "reason": "last refresh succeeded"}
+    _pipeline_state["running"] = True   # set now so a second request can't slip in
     background_tasks.add_task(_run_pipeline_bg, force)
     return {"status": "started", "force": force}
 

@@ -8,7 +8,7 @@ A web app for analysing dividend history, consistency, and yield across stocks l
 - **Yield at Date** — trailing 12-month dividend yield for any historical date, ranked highest to lowest
 - **Stock Detail** — share price chart, dividend payment history, and a point-in-time yield chart (monthly or quarterly cadence)
 - **Compare** — side-by-side price and dividend charts for multiple stocks
-- **Live pipeline** — refresh data from the UI; incremental by default (only fetches what's missing), with a force re-scrape option
+- **Live pipeline** — refresh data from the UI; incremental by default (only fetches what's missing), with a force re-scrape option. New data is merged in, so a failed refresh never loses existing data
 
 ## Data Sources
 
@@ -43,7 +43,11 @@ venv/bin/uvicorn app:app --port 8000 --reload
 open http://localhost:8000
 ```
 
-On first launch, click **Refresh Data** to run the pipeline and populate `data/dividends.csv` and `data/prices.csv`. Subsequent runs are incremental — only missing dates are fetched.
+On first launch, click **Refresh Data** to run the pipeline and populate `data/dividends.csv` and `data/prices.csv`. Subsequent runs only fetch missing price dates.
+
+### Protecting the refresh endpoint
+
+When hosting the app publicly, set the `RUN_TOKEN` environment variable. The UI then asks for the token the first time you click **Refresh Data** and remembers it in that browser. Without `RUN_TOKEN`, only direct requests from the same machine can start a refresh.
 
 ## Running the Pipeline Standalone
 
@@ -78,5 +82,5 @@ venv/bin/python -c "import asyncio; from pipeline import run_pipeline; asyncio.r
 | `GET /api/stock/{symbol}/yield-history` | Point-in-time yield series (`?cadence=monthly\|quarterly`) |
 | `GET /api/stocks` | All symbols with metadata |
 | `GET /api/data-info` | Row counts and date ranges for loaded data |
-| `POST /api/run` | Trigger pipeline (`?force=true` to re-scrape everything) |
+| `POST /api/run` | Trigger pipeline (`?force=true` to re-scrape everything, `?only_if_needed=true` to skip if one succeeded in the last 24h). Needs an `X-Run-Token` header when `RUN_TOKEN` is set |
 | `GET /api/run/status` | Pipeline running state and log tail |
