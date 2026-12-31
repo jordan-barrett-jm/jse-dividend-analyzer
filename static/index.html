@@ -33,18 +33,10 @@
         Pipeline running…
       </div>
       <div class="flex items-center gap-2">
-        <button id="btn-run" onclick="triggerPipeline(false)" class="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
+        <button id="btn-run" onclick="triggerPipeline()" class="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
           Refresh Data
         </button>
-        <div class="relative group">
-          <button class="text-gray-400 hover:text-gray-600 px-1" title="More options">&#8942;</button>
-          <div class="hidden group-hover:block absolute right-0 top-6 bg-white border border-gray-200 rounded-lg shadow-lg z-10 w-44">
-            <button onclick="triggerPipeline(true)" class="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50">
-              Force full re-scrape
-            </button>
-          </div>
-        </div>
       </div>
       <button onclick="document.getElementById('log-panel').classList.toggle('hidden')" class="text-sm text-gray-500 hover:text-gray-700 underline">Logs</button>
     </div>
@@ -677,34 +669,23 @@ function closeModal(e) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
 // ── pipeline ──────────────────────────────────────────────────────────────────
-async function triggerPipeline(force = false) {
+async function triggerPipeline() {
   if (_pipeline_state_running) return;
   const btn = document.getElementById('btn-run');
   btn.disabled = true;
   btn.textContent = 'Starting…';
-  let r = await requestRun(force);
-  if (r.status === 401) {
-    const token = prompt('Enter the refresh token:');
-    if (token) {
-      localStorage.setItem('runToken', token.trim());
-      r = await requestRun(force);
-      if (r.status === 401) {
-        localStorage.removeItem('runToken');
-        alert('That refresh token is not correct.');
-      }
-    }
+  let d = {};
+  try {
+    const r = await fetch('/api/run', { method: 'POST' });
+    d = await r.json();
+  } catch (e) {}
+  if (d.status === 'started' || d.status === 'already_running') startPolling();
+  else {
+    checkPipelineStatus();   // restores the button
+    alert(d.reason || 'Could not start a refresh.');
   }
-  if (r.ok) startPolling();
-  else checkPipelineStatus();   // restores the button
 }
 
-function requestRun(force) {
-  const token = localStorage.getItem('runToken');
-  return fetch(`/api/run?force=${force}`, {
-    method: 'POST',
-    headers: token ? { 'X-Run-Token': token } : {},
-  });
-}
 let _pipeline_state_running = false;
 
 function startPolling() {

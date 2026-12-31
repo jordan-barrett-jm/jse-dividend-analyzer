@@ -8,7 +8,7 @@ A web app for analysing dividend history, consistency, and yield across stocks l
 - **Yield at Date** — trailing 12-month dividend yield for any historical date, ranked highest to lowest
 - **Stock Detail** — share price chart, dividend payment history, and a point-in-time yield chart (monthly or quarterly cadence)
 - **Compare** — side-by-side price and dividend charts for multiple stocks
-- **Live pipeline** — refresh data from the UI; incremental by default (only fetches what's missing), with a force re-scrape option. New data is merged in, so a failed refresh never loses existing data
+- **Live pipeline** — refresh data from the UI; does nothing if the latest weekly data is already in, and only fetches what's missing. New data is merged in, so a failed refresh never loses existing data
 
 ## Data Sources
 
@@ -47,7 +47,7 @@ On first launch, click **Refresh Data** to run the pipeline and populate `data/d
 
 ### Protecting the refresh endpoint
 
-When hosting the app publicly, set the `RUN_TOKEN` environment variable. The UI then asks for the token the first time you click **Refresh Data** and remembers it in that browser. Without `RUN_TOKEN`, only direct requests from the same machine can start a refresh.
+Anyone can click **Refresh Data**. It only runs when new data is due: if a refresh has succeeded since the latest Friday 23:00 UTC, nothing happens, and after a failed refresh it waits 6 hours before trying again. When hosting the app publicly, set the `RUN_TOKEN` environment variable for scheduled jobs: requests with a matching `X-Run-Token` header always run and may force a full re-scrape. Without `RUN_TOKEN`, direct requests from the same machine get the same rights.
 
 ## Running the Pipeline Standalone
 
@@ -82,5 +82,5 @@ venv/bin/python -c "import asyncio; from pipeline import run_pipeline; asyncio.r
 | `GET /api/stock/{symbol}/yield-history` | Point-in-time yield series (`?cadence=monthly\|quarterly`) |
 | `GET /api/stocks` | All symbols with metadata |
 | `GET /api/data-info` | Row counts and date ranges for loaded data |
-| `POST /api/run` | Trigger pipeline (`?force=true` to re-scrape everything, `?only_if_needed=true` to skip if one succeeded in the last 24h). Needs an `X-Run-Token` header when `RUN_TOKEN` is set |
+| `POST /api/run` | Trigger pipeline; skipped if the data is already up to date. With a valid `X-Run-Token` header it always runs, `?force=true` re-scrapes everything and `?only_if_needed=true` applies the up-to-date check |
 | `GET /api/run/status` | Pipeline running state and log tail |

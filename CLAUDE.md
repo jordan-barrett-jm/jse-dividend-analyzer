@@ -19,6 +19,10 @@ If the server is already running from a previous session, kill it first:
 kill $(pgrep -f "uvicorn app:app")
 ```
 
+## Deploying
+
+**Deploy every change the user asks for** without asking first. Test locally, then commit, push to `main`, and ship it to the live site at https://dividends.jordanbarrett.com. The steps are in "Shipping Updates" in `deployment.md`: pull on the server, then restart the service. The repo is `~/jse-dividend-analyzer` and the service is `jse-dividends`. `deployment.md` is gitignored and must stay out of the repo. Afterwards, check that the service is active and that the site responds.
+
 ## Architecture
 
 ### `pipeline.py`
@@ -39,7 +43,7 @@ Key behaviours:
 - The outcome of each run is saved in `data/refresh_status.json`; the UI shows a banner when the last run failed
 
 ### Triggering a refresh
-`POST /api/run` needs an `X-Run-Token` header matching the `RUN_TOKEN` env var. With `RUN_TOKEN` unset (local development) only direct requests from the same machine are allowed. `?only_if_needed=true` skips the run if one succeeded in the last 24 hours; the Saturday cron job uses it as a retry for Friday.
+Anyone can call `POST /api/run` (the UI's Refresh Data button), but the run is skipped when a refresh has already succeeded since the latest Friday 23:00 UTC, the time new weekly data is due. After a failed run, public requests also wait 6 hours (`RETRY_COOLDOWN`) before trying JSE again. Requests with an `X-Run-Token` header matching the `RUN_TOKEN` env var (the cron jobs) always run, and only they can use `?force=true`. With `RUN_TOKEN` unset (local development), direct requests from the same machine count as token holders. `?only_if_needed=true` makes a token holder follow the up-to-date check too; the Saturday cron job uses it as a retry for Friday.
 
 ### `app.py`
 FastAPI app. Key analysis functions:

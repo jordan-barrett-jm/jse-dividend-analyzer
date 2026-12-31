@@ -388,29 +388,56 @@ async def api_data_info():
     }
 
 
-def _require_run_token(request: Request):
-    """Only holders of RUN_TOKEN may start a refresh.
+# The scheduled refresh runs Fridays at 23:00 UTC (6pm Jamaica), after the week's close.
+REFRESH_WEEKDAY, REFRESH_HOUR_UTC = 4, 23
+# After a failed attempt, public requests wait this long before trying JSE again.
+RETRY_COOLDOWN = timedelta(hours=6)
 
-    Without RUN_TOKEN set (local development), only direct requests from this machine
-    are allowed; anything that came through a proxy is refused.
+
+def _has_run_token(request: Request) -> bool:
+    """True for holders of RUN_TOKEN (the cron jobs).
+
+    Without RUN_TOKEN set (local development), direct requests from this machine count.
     """
     expected = os.environ.get("RUN_TOKEN", "")
     if expected:
         given = request.headers.get("x-run-token", "")
-        allowed = hmac.compare_digest(given.encode(), expected.encode())
-    else:
-        local = request.client is not None and request.client.host in ("127.0.0.1", "::1")
-        allowed = local and "x-forwarded-for" not in request.headers
-    if not allowed:
-        raise HTTPException(status_code=401, detail="Refresh token required")
+        return hmac.compare_digest(given.encode(), expected.encode())
+    local = request.client is not None and request.client.host in ("127.0.0.1", "::1")
+    return local and "x-forwarded-for" not in request.headers
 
 
-def _refreshed_recently(hours: int = 24) -> bool:
+def _latest_refresh_point(now: datetime) -> datetime:
+    """The most recent Friday 23:00 UTC, when a new week of data becomes available."""
+    days_back = (now.weekday() - REFRESH_WEEKDAY) % 7
+    point = (now - timedelta(days=days_back)).replace(
+        hour=REFRESH_HOUR_UTC, minute=0, second=0, microsecond=0)
+    if point > now:
+        point -= timedelta(days=7)
+    return point
+
+
+def _parse_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _skip_reason(public: bool) -> str | None:
+    """Why a refresh isn't needed right now, or None if it should run."""
     status = load_status()
-    if not status.get("ok"):
-        return False
-    age = datetime.now(timezone.utc) - datetime.fromisoformat(status["last_attempt"])
-    return age < timedelta(hours=hours)
+    now = datetime.now(timezone.utc)
+    last_success = _parse_time(status.get("last_success"))
+    if last_success and last_success >= _latest_refresh_point(now):
+        return "Data is already up to date."
+    last_attempt = _parse_time(status.get("last_attempt"))
+    if public and not status.get("ok") and last_attempt and now - last_attempt < RETRY_COOLDOWN:
+        return "The last refresh failed recently. Try again later."
+    return None
 
 
 @app.post("/api/run")
@@ -420,11 +447,21 @@ async def api_run(
     force: bool = False,
     only_if_needed: bool = False,
 ):
-    _require_run_token(request)
+    """Start a refresh.
+
+    Anyone may ask; the refresh only runs if a new week of data is due and JSE wasn't
+    refusing requests within the last few hours. Token holders (the cron jobs) can
+    run unconditionally and use force.
+    """
+    trusted = _has_run_token(request)
+    if force and not trusted:
+        raise HTTPException(status_code=403, detail="Force refresh requires the refresh token")
     if _pipeline_state["running"]:
         return {"status": "already_running"}
-    if only_if_needed and _refreshed_recently():
-        return {"status": "skipped", "reason": "last refresh succeeded"}
+    if not trusted or only_if_needed:
+        reason = _skip_reason(public=not trusted)
+        if reason:
+            return {"status": "skipped", "reason": reason}
     _pipeline_state["running"] = True   # set now so a second request can't slip in
     background_tasks.add_task(_run_pipeline_bg, force)
     return {"status": "started", "force": force}
